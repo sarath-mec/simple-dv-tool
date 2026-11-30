@@ -1,5 +1,11 @@
 # simple-dv-tool
 
+> [!WARNING]
+> **Archived.** This project is no longer maintained. It has been superseded by
+> **[diffdb-core](https://github.com/sarath-mec/diffdb-core)**, which does cross-database table diffing by
+> recursive checksum bisection, with SQL dialects defined in YAML.
+> This repo is kept only as a reference for the batched aggregate-fingerprint approach described below.
+
 A small data validation tool for migrations (Hive / MySQL / BigQuery → BigQuery).
 It checks that a migrated table matches its source **without copying any rows**.
 Instead it compares aggregate fingerprints of both tables, batch by batch.
