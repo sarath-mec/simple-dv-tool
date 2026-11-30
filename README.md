@@ -1,0 +1,101 @@
+# simple-dv-tool
+
+A small data validation tool for migrations (Hive / MySQL / BigQuery → BigQuery).
+It checks that a migrated table matches its source **without copying any rows**.
+Instead it compares aggregate fingerprints of both tables, batch by batch.
+
+## The core idea
+
+Row-level diffs across two engines are expensive: you have to export, ship, and join billions of rows.
+This tool pushes small aggregate queries down to each engine and compares only the results:
+
+| Per batch   | Per column, per batch |
+|-------------|-----------------------|
+| `COUNT(1)`  | `COUNT(DISTINCT c)`, `COUNT(c IS NULL)`, `MIN(c)`, `MAX(c)` |
+
+If every batch has the same row count, and every column has the same distinct count, null count, min and max,
+the tables are very likely identical. When something doesn't match, you know **which column** and **which key range**
+to look at, and the tool gives you the exact drill-down SQL for both sides.
+
+### Batching on the same key ranges on both sides
+
+```
+SOURCE                                             TARGET (BigQuery)
+──────                                             ─────────────────
+RANK() OVER (ORDER BY key) / COUNT(*) * N          CREATE TEMP TABLE _batch_limits_  ← source [min,max] per batch
+  → batch 0..N                                     LEFT JOIN on key BETWEEN lower AND upper
+GROUP BY batch → metrics + [min(key),max(key)] ─▶  GROUP BY batch → same metrics
+                                                   rows outside every range → batch -1 ("extra in target")
+```
+
+* **SUMMARY mode** (`num_of_batches > 0`): The source is split into N roughly equal batches by ranking on `batch_split_key`.
+  The **source's** key range for each batch is sent to the target as a temp table, so both sides are aggregated over the
+  same key ranges. That way a missing or extra row shows up in exactly one batch. Target rows that fall in no source
+  range go to batch `-1`.
+* **DETAILED mode** (`num_of_batches = 0`, or a MySQL source): one batch per key value. Use it for small tables.
+  For one-row batches, only the value itself is compared.
+
+### Comparing in DuckDB
+
+Both metric frames are wide (`unq_col`, `null_col`, `min_col`, `max_col` …). They are unpivoted and full-outer-joined on
+`(batch, metric, column)` in DuckDB, giving one long `src_value` / `tgt_value` table.
+
+### Type-tolerant matching rules (in SQL, not code)
+
+Engines render values differently (`1` vs `1.0`, `2024-01-01` vs `2024-01-01 00:00:00+00`, local vs UTC timestamps).
+The rules that decide a "match" are a BigQuery UDF (`sql/results_schema.sql` → `matching_rules`). You can tune them without
+re-running anything, because the `test_results` view re-evaluates every stored run. Each verdict comes with a reason:
+
+* exact equal / both NULL / NULL-like strings (`''`, `<NA>`, `Unspecified`)
+* integers equal after rounding; floats equal at 2 decimals
+* same date part; timestamps equal to the second
+* whole-hour timezone shifts, accepted only for allow-listed audit columns
+* `[Datatype Mismatch]` prefix when the source and target types aren't compatible
+
+### Schema mapping first, heavy queries later
+
+Columns are matched by name, or through `cols_override`. The tool prints the mapping table first:
+ignored, `ARRAY`, extra-in-source and extra-in-target columns are flagged and excluded. Run with `--plan` and iterate on
+`cols_override` / `ignored_cols` / `filter_string` until the mapping and SQL look right, then run the full queries.
+
+## Usage
+
+```bash
+pip install -r requirements.txt
+cp examples/connections.example.yaml connections.yaml   # git-ignored; secrets via ${ENV_VARS}
+gcloud auth application-default login                    # for BigQuery
+
+python dv_compare.py --job examples/job.yaml --plan       # schema mapping + generated SQL only
+python dv_compare.py --job examples/job.yaml              # run; results/<run_id>_<table>.csv
+python dv_compare.py --job examples/job.yaml --save my-project.dv_results   # + persist to BigQuery
+```
+
+Job options (`examples/job.yaml`):
+
+| key | meaning |
+|-----|---------|
+| `src_conn`, `tgt_conn` | connection names from `connections.yaml` (target must be BigQuery) |
+| `src_table`, `tgt_table` | `dataset.table` |
+| `batch_split_key` | unique, high-cardinality STRING/INTEGER column (source name) |
+| `num_of_batches` | e.g. 100/500/1000 for big tables; `0` → DETAILED |
+| `filter_string` | SQL predicate without `WHERE`; column names are translated for the target automatically |
+| `ignored_cols` | columns to skip |
+| `cols_override` | `{source_col: target_col}` when names differ |
+
+### Persisted results (optional)
+
+Run `sql/results_schema.sql` once in your results dataset. Then:
+
+```sql
+SELECT * FROM `my-project.dv_results.test_results`
+WHERE run_id = 202411301200 AND NOT matching.flag;
+```
+
+Each row includes `src_query` and `tgt_query`: ready-to-run SQL that recomputes that metric for that batch on each side.
+
+## Tips
+
+* Pick a `filter_string` that prunes partitions. Before a big run, check that the source and target row counts under that
+  filter are close.
+* A `batch_split_key` with NULLs still works (NULLs go to batch 0), but a NOT NULL key gives cleaner ranges.
+* MySQL sources use binary collation for string MIN/MAX, so their ordering matches BigQuery.

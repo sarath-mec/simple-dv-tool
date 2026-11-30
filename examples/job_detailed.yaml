@@ -1,0 +1,10 @@
+# Small table / MySQL source -> DETAILED mode: one batch per key value
+src_conn: mysql-app
+src_table: app_db.segment_group
+tgt_conn: bigquery
+tgt_table: app_replica.segment_group
+batch_split_key: id
+num_of_batches: 0
+filter_string: ""
+ignored_cols: []
+cols_override: {}

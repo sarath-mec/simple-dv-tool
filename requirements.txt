@@ -1,0 +1,11 @@
+pandas>=2.0
+duckdb>=1.0
+sqlalchemy>=2.0
+tabulate
+pyyaml
+# target / results store
+google-cloud-bigquery
+sqlalchemy-bigquery
+# sources (install what you need)
+pyhive[hive]
+pymysql
