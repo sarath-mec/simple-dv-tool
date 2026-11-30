@@ -55,22 +55,36 @@ re-running anything, because the `test_results` view re-evaluates every stored r
 ### Schema mapping first, heavy queries later
 
 Columns are matched by name, or through `cols_override`. The tool prints the mapping table first:
-ignored, `ARRAY`, extra-in-source and extra-in-target columns are flagged and excluded. Run with `--plan` and iterate on
-`cols_override` / `ignored_cols` / `filter_string` until the mapping and SQL look right, then run the full queries.
+ignored, `ARRAY`, extra-in-source and extra-in-target columns are flagged and excluded. Run Steps 1–5 of the notebook and iterate on
+`cols_override` / `ignored_cols` / `filter_string` until the mapping and SQL look right, then run the heavy steps.
 
 ## Usage
 
+Everything is in **`dv_compare.ipynb`**, one cell per step:
+
+| Step | What happens |
+|------|--------------|
+| 1 | Configuration (job settings, connections file, optional results dataset) |
+| 2 | Imports, helpers & `Validator` class |
+| 3 | Validate arguments, pick SUMMARY / DETAILED mode |
+| 4 | Connect, print source/target column mapping |
+| 5 | Preview generated SQL |
+| 6 | Run source aggregate, build batch ranges |
+| 7 | Run target aggregate (BigQuery temp table of source ranges) |
+| 8 | Compare in DuckDB |
+| 9 | Save CSV (+ BigQuery results tables) |
+
+Run steps 1 to 5 as many times as you need, adjusting `cols_override` / `ignored_cols` / `filter_string` until the
+mapping and SQL look right. Then run 6 to 9.
+
 ```bash
-pip install -r requirements.txt
+pip install -r requirements.txt jupyter
 cp examples/connections.example.yaml connections.yaml   # git-ignored; secrets via ${ENV_VARS}
 gcloud auth application-default login                    # for BigQuery
-
-python dv_compare.py --job examples/job.yaml --plan       # schema mapping + generated SQL only
-python dv_compare.py --job examples/job.yaml              # run; results/<run_id>_<table>.csv
-python dv_compare.py --job examples/job.yaml --save my-project.dv_results   # + persist to BigQuery
+jupyter lab dv_compare.ipynb
 ```
 
-Job options (`examples/job.yaml`):
+Job settings (Step 1):
 
 | key | meaning |
 |-----|---------|
@@ -81,6 +95,7 @@ Job options (`examples/job.yaml`):
 | `filter_string` | SQL predicate without `WHERE`; column names are translated for the target automatically |
 | `ignored_cols` | columns to skip |
 | `cols_override` | `{source_col: target_col}` when names differ |
+| `RESULTS_DATASET` | `project.dataset` to persist results, or `None` for CSV only |
 
 ### Persisted results (optional)
 
