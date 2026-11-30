@@ -1,9 +1,12 @@
 # simple-dv-tool
 
 > [!WARNING]
-> **Archived.** This project is no longer maintained. It has been superseded by
-> **[diffdb-core](https://github.com/sarath-mec/diffdb-core)**, which does cross-database table diffing by
-> recursive checksum bisection, with SQL dialects defined in YAML.
+> **Archived.** This project is no longer maintained. It was the first of three iterations:
+> 1. **simple-dv-tool** (this repo): hand-written SQL for Hive / MySQL → BigQuery
+> 2. **[ibis-dv-tool](https://github.com/sarath-mec/ibis-dv-tool)**: rebuilt on [Ibis](https://ibis-project.org/) to support many databases (see [Next iteration](#next-iteration-ibis-dv-tool))
+> 3. **[diffdb-core](https://github.com/sarath-mec/diffdb-core)**: cross-database table diffing by recursive checksum
+>    bisection, with SQL dialects defined in YAML. This is the maintained successor.
+>
 > This repo is kept only as a reference for the batched aggregate-fingerprint approach described below.
 
 A small data validation tool for migrations (Hive / MySQL / BigQuery → BigQuery).
@@ -113,6 +116,28 @@ WHERE run_id = 202411301200 AND NOT matching.flag;
 ```
 
 Each row includes `src_query` and `tgt_query`: ready-to-run SQL that recomputes that metric for that batch on each side.
+
+## Next iteration: ibis-dv-tool
+
+This tool works, but supporting each new database means more hand-written SQL:
+
+* **SQL is built from strings.** Every query is an f-string with backtick quoting, `RANK() OVER`, and BigQuery temp-table
+  scripting. Those are dialect-specific details that only work on some engines.
+* **Each engine needs its own code.** Hive `DESCRIBE` output has to be parsed differently from MySQL's, MySQL needs a
+  `COLLATE` override for string `MIN`/`MAX`, MySQL can't use RANK-based batching, and the target can only be BigQuery
+  because summary mode depends on its scripting.
+* **It validates one table at a time.** Every job is configured by hand: table names, column overrides, split key.
+
+**[ibis-dv-tool](https://github.com/sarath-mec/ibis-dv-tool)** keeps the same core idea: aggregate fingerprints,
+key-range batches applied to both sides, and drill-down SQL for each difference. But it builds every query as an
+[Ibis](https://ibis-project.org/) expression instead of a SQL string. Ibis compiles each expression to the dialect of
+whichever backend it runs on: SQL Server, Postgres, MySQL, BigQuery, Snowflake, DuckDB and many more. So:
+
+* **Any supported pair works** as source and target, not just Hive/MySQL → BigQuery, with no SQL templates per database.
+* **It works on whole databases, not single tables.** A metadata view with the same columns in every database lets it
+  map all tables and columns at once using fuzzy name matching, and produce a YAML config you can review.
+* **It can also compare individual rows.** For tables small enough to pull into pandas, it matches rows on the primary
+  key and reports cell-level differences, alongside the aggregate summary mode.
 
 ## Tips
 
