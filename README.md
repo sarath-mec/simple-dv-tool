@@ -26,6 +26,20 @@ If every batch has the same row count, and every column has the same distinct co
 the tables are very likely identical. When something doesn't match, you know **which column** and **which key range**
 to look at, and the tool gives you the exact drill-down SQL for both sides.
 
+### Why COUNT, MIN and MAX
+
+These functions are chosen because **every engine supports them on numeric, string and date/timestamp columns**.
+One query template therefore covers every column of a table, whatever its type, with no per-type logic:
+
+| Metric | Numeric | String | Date / Timestamp |
+|---|---|---|---|
+| `COUNT(DISTINCT c)` | ✓ | ✓ | ✓ |
+| `COUNT(c IS NULL)` | ✓ | ✓ | ✓ |
+| `MIN(c)` / `MAX(c)` | ✓ smallest / largest | ✓ first / last by sort order | ✓ earliest / latest |
+
+By contrast, `SUM` or `AVG` only work on numbers, and hashing or checksums are written differently in every engine.
+The aggregates above are also cheap: they need a single scan, and only one small row per batch comes back.
+
 ### Batching on the same key ranges on both sides
 
 ```
